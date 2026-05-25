@@ -356,6 +356,16 @@ export async function customFetch<T = unknown>(
     if (token) {
       headers.set("authorization", `Bearer ${token}`);
     }
+  } else if (!headers.has("authorization")) {
+    // Check localStorage directly as fallback
+    try {
+      const token = localStorage.getItem("safeguard_token");
+      if (token) {
+        headers.set("authorization", `Bearer ${token}`);
+      }
+    } catch (e) {
+      // ignore
+    }
   }
 
   const requestInfo = { method, url: resolveUrl(input) };

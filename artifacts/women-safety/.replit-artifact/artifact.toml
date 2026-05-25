@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "SafeGuard — Women Safety & Emergency Response"
+version = "1.0.0"
+id = "artifacts/women-safety"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 18225
+
+[services.development]
+run = "pnpm --filter @workspace/women-safety run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/women-safety", "run", "build" ]
+publicDir = "artifacts/women-safety/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "18225"
+BASE_PATH = "/"
