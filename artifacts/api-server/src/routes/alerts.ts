@@ -4,6 +4,7 @@ import { alertsTable, usersTable } from "@workspace/db";
 import { eq, desc } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth";
 import { TriggerSosBody } from "@workspace/api-zod";
+import notifyRouter from "./notify";
 
 const router = Router();
 
@@ -56,5 +57,7 @@ router.patch("/:id/resolve", requireAuth, async (req, res) => {
     .returning();
   res.json({ ...alert, userName: req.user!.name });
 });
+
+router.use(notifyRouter);
 
 export default router;
