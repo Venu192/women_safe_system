@@ -1,0 +1,13 @@
+uploads = []
+
+[[generated]]
+id = "yJF7ICMpe73XtMjL-scbh"
+uri = "file://attached_assets/generated_images/a_young_indian_woman_6781.png"
+type = "image"
+title = "generated_image"
+
+[[outputs]]
+id = "gq6Zsrx-BwP8Z-ubM8mij"
+uri = "file://java-backend/postman-collection.json"
+type = "unspecified"
+title = "SafeGuard API — Postman Collection (20 endpoints)"
