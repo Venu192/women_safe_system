@@ -4,7 +4,8 @@ import { alertsTable, usersTable } from "@workspace/db";
 import { eq, desc } from "drizzle-orm";
 import { requireAuth } from "../middlewares/auth";
 import { TriggerSosBody } from "@workspace/api-zod";
-import notifyRouter from "./notify";
+import notifyRouter, { sendWhatsAppToContacts } from "./notify";
+import { logger } from "../lib/logger";
 
 const router = Router();
 
@@ -26,11 +27,30 @@ router.post("/", requireAuth, async (req, res) => {
     return;
   }
   const userId = req.user!.id;
+  const userName = req.user!.name;
+
   const [alert] = await db
     .insert(alertsTable)
     .values({ userId, status: "active", ...parse.data })
     .returning();
-  res.status(201).json({ ...alert, userName: req.user!.name });
+
+  // Automatically notify all contacts via WhatsApp in background
+  setImmediate(async () => {
+    try {
+      const result = await sendWhatsAppToContacts(
+        userId,
+        alert.id,
+        userName,
+        parse.data.latitude ?? null,
+        parse.data.longitude ?? null
+      );
+      logger.info({ alertId: alert.id, sent: result.sent, failed: result.failed }, "Auto WhatsApp notifications triggered");
+    } catch (err) {
+      logger.error({ err, alertId: alert.id }, "Auto WhatsApp notification failed");
+    }
+  });
+
+  res.status(201).json({ ...alert, userName });
 });
 
 router.get("/:id", requireAuth, async (req, res) => {
@@ -53,7 +73,6 @@ router.patch("/:id/resolve", requireAuth, async (req, res) => {
   const [alert] = await db
     .update(alertsTable)
     .set({ status: "resolved", resolvedAt: new Date() })
-    .where(eq(alertsTable.id, id))
     .returning();
   res.json({ ...alert, userName: req.user!.name });
 });

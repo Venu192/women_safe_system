@@ -7,19 +7,85 @@ import { logger } from "../lib/logger";
 
 const router = Router();
 
-router.post("/:id/notify-whatsapp", requireAuth, async (req, res) => {
-  const alertId = parseInt(req.params.id);
-  const userId = req.user!.id;
-  const { latitude, longitude } = req.body;
-
+export async function sendWhatsAppToContacts(
+  userId: number,
+  alertId: number,
+  userName: string,
+  latitude?: number | null,
+  longitude?: number | null
+): Promise<{ sent: number; failed: number; total: number; perContact: Array<{ id: number; name: string; phone: string; relationship: string; status: "sent" | "failed"; error?: string }> }> {
   const accountSid = process.env.TWILIO_ACCOUNT_SID;
   const authToken = process.env.TWILIO_AUTH_TOKEN;
   const fromNumber = process.env.TWILIO_WHATSAPP_FROM;
 
-  if (!accountSid || !authToken || !fromNumber) {
-    res.status(503).json({ error: "Twilio credentials not configured" });
-    return;
+  const contacts = await db.select().from(contactsTable).where(eq(contactsTable.userId, userId));
+
+  if (contacts.length === 0) {
+    return { sent: 0, failed: 0, total: 0, perContact: [] };
   }
+
+  const locationText =
+    latitude && longitude
+      ? `\n\n📍 Live Location: https://maps.google.com/?q=${latitude},${longitude}`
+      : "\n\n📍 Location: Not available";
+
+  const body =
+    `🚨 *EMERGENCY SOS ALERT* 🚨\n\n` +
+    `*${userName}* is in DANGER and needs immediate help!\n\n` +
+    `She pressed the SOS panic button on SafeGuard.` +
+    `${locationText}\n\n` +
+    `⚠️ Please call her immediately or contact emergency services (100/112).\n\n` +
+    `— SafeGuard Emergency System`;
+
+  if (!accountSid || !authToken || !fromNumber) {
+    return {
+      sent: 0,
+      failed: contacts.length,
+      total: contacts.length,
+      perContact: contacts.map((c) => ({
+        id: c.id,
+        name: c.name,
+        phone: c.phone,
+        relationship: c.relationship,
+        status: "failed" as const,
+        error: "Twilio not configured",
+      })),
+    };
+  }
+
+  const twilio = await import("twilio");
+  const client = twilio.default(accountSid, authToken);
+
+  const perContact = await Promise.all(
+    contacts.map(async (contact) => {
+      const rawPhone = contact.phone.replace(/[\s\-().+]/g, "");
+      const toPhone = `whatsapp:+${rawPhone}`;
+      try {
+        await client.messages.create({
+          from: `whatsapp:${fromNumber}`,
+          to: toPhone,
+          body,
+        });
+        return { id: contact.id, name: contact.name, phone: contact.phone, relationship: contact.relationship, status: "sent" as const };
+      } catch (err: unknown) {
+        const errMsg = err instanceof Error ? err.message : String(err);
+        return { id: contact.id, name: contact.name, phone: contact.phone, relationship: contact.relationship, status: "failed" as const, error: errMsg };
+      }
+    })
+  );
+
+  const sent = perContact.filter((r) => r.status === "sent").length;
+  const failed = perContact.filter((r) => r.status === "failed").length;
+
+  logger.info({ sent, failed, alertId }, "WhatsApp notifications sent");
+  return { sent, failed, total: contacts.length, perContact };
+}
+
+router.post("/:id/notify-whatsapp", requireAuth, async (req, res) => {
+  const alertId = parseInt(req.params.id);
+  const userId = req.user!.id;
+  const userName = req.user!.name;
+  const { latitude, longitude } = req.body;
 
   const [alert] = await db.select().from(alertsTable).where(eq(alertsTable.id, alertId)).limit(1);
   if (!alert) {
@@ -27,43 +93,15 @@ router.post("/:id/notify-whatsapp", requireAuth, async (req, res) => {
     return;
   }
 
-  const [user] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
-  const contacts = await db.select().from(contactsTable).where(eq(contactsTable.userId, userId));
-
-  if (contacts.length === 0) {
-    res.json({ sent: 0, message: "No contacts to notify" });
-    return;
-  }
-
-  const locationText =
-    latitude && longitude
-      ? `\nLocation: https://maps.google.com/?q=${latitude},${longitude}`
-      : "";
-
-  const body =
-    `EMERGENCY ALERT! ${user.name} needs immediate help. ` +
-    `They triggered their SOS panic button on SafeGuard.${locationText}\n` +
-    `Please respond or call emergency services immediately.`;
-
-  const twilio = await import("twilio");
-  const client = twilio.default(accountSid, authToken);
-
-  const results = await Promise.allSettled(
-    contacts.map((contact) => {
-      const toPhone = `whatsapp:+${contact.phone.replace(/[\s\-().+]/g, "")}`;
-      return client.messages.create({
-        from: `whatsapp:${fromNumber}`,
-        to: toPhone,
-        body,
-      });
-    })
+  const result = await sendWhatsAppToContacts(
+    userId,
+    alertId,
+    userName,
+    latitude ?? alert.latitude,
+    longitude ?? alert.longitude
   );
 
-  const sent = results.filter((r) => r.status === "fulfilled").length;
-  const failed = results.filter((r) => r.status === "rejected").length;
-
-  logger.info({ sent, failed, alertId }, "WhatsApp notifications sent");
-  res.json({ sent, failed, total: contacts.length });
+  res.json(result);
 });
 
 export default router;
